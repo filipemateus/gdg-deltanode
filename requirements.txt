@@ -1,0 +1,26 @@
+# Delta Sensors Backend — Python dependencies
+# 🔒 Versions pinned (spec §11: "Dependencies pinned; pip-audit clean").
+# Run `pip-audit -r requirements.txt` before every release / workshop.
+#
+# Python: 3.11+
+
+# ── Web framework ─────────────────────────────────────────────────────────────
+fastapi==0.115.5
+uvicorn[standard]==0.30.6      # websockets + httptools included via [standard]
+
+# ── Validation ────────────────────────────────────────────────────────────────
+pydantic==2.9.2
+pydantic-settings==2.6.1
+
+# ── MQTT ─────────────────────────────────────────────────────────────────────
+# aiomqtt 2.x — async consumer (FastAPI lifespan); uses `async for msg in client.messages`
+aiomqtt==2.2.0
+# paho-mqtt — sync publisher for the standalone simulator only
+paho-mqtt==2.1.0
+
+# ── Rate limiting ─────────────────────────────────────────────────────────────
+slowapi==0.1.9
+limits==3.13.0      # slowapi dependency — pinned for reproducibility
+
+# ── Config / env ─────────────────────────────────────────────────────────────
+python-dotenv==1.0.1

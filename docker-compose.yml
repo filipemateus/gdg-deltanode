@@ -1,0 +1,104 @@
+# docker-compose.yml — Delta Sensors full stack
+# ──────────────────────────────────────────────────────────────────────────────
+#   docker compose up            → mqtt + backend + frontend + simulator (LIVE demo)
+#   docker compose up -d         → same, detached
+#   docker compose down          → stop & remove everything
+#
+# Open the dashboard at:  http://localhost:8080
+# Live sensor data flows automatically (the simulator publishes telemetry).
+#
+# 🔒 Demo configuration only. Production needs: MQTT over TLS (8883),
+#    secrets via a secret manager, HTTPS/WSS via the proxy, and firewall rules.
+# ──────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── MQTT broker ─────────────────────────────────────────────────────────────
+  mqtt:
+    image: eclipse-mosquitto:2.0
+    container_name: delta-mqtt
+    ports:
+      - "1883:1883"          # exposed so you can attach a real ESP32 / mosquitto_sub
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    restart: unless-stopped
+    networks: [delta]
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-t", "$$SYS/#", "-C", "1", "-i", "hc", "-W", "3"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── FastAPI backend (MQTT consumer + REST + WebSocket) ───────────────────────
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: delta-backend
+    # NOTE: backend port is NOT published to the host — the frontend proxy is the
+    # only public entry point. Uncomment to debug the API directly:
+    # ports:
+    #   - "8000:8000"
+    environment:
+      APP_ENV: dev
+      BROKER_HOST: mqtt           # ← service name of the broker
+      BROKER_PORT: 1883
+      BROKER_USERNAME: ""
+      BROKER_PASSWORD: ""
+      MQTT_TOPIC: "delta/sensors/+/telemetry"
+      # 🔒 The browser loads the app from http://localhost:8080, so that is the
+      #    Origin the backend must allow for both CORS and the WS origin-check.
+      ALLOWED_ORIGINS: "http://localhost:8080"
+      STALE_AFTER_S: 60
+      OFFLINE_AFTER_S: 300
+      WS_MAX_CONNECTIONS: 50
+    depends_on:
+      mqtt:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [delta]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # ── Frontend (nginx: serves SPA + proxies /api and /ws to backend) ───────────
+  frontend:
+    image: nginx:1.27-alpine
+    container_name: delta-frontend
+    ports:
+      - "8080:80"             # ← open http://localhost:8080
+    volumes:
+      - ./frontend/index.html:/usr/share/nginx/html/index.html:ro
+      - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [delta]
+
+  # ── Simulator (DePIN stand-in: publishes telemetry for all 6 sensors) ────────
+  simulator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: delta-simulator
+    command: >
+      python app/simulator.py
+        --broker mqtt
+        --port 1883
+        --interval 3
+    environment:
+      PYTHONUNBUFFERED: "1"
+    depends_on:
+      mqtt:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [delta]
+
+networks:
+  delta:
+    driver: bridge
