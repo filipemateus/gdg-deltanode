@@ -1,0 +1,1552 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Delta Node — Monitor de Maré e Rio do Delta do Parnaíba">
+  <title>Delta Node — Hakeando o Delta</title>
+
+  <!-- Leaflet 1.9.4 — nenhuma chave de API necessária; sem segredos no frontend -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="anonymous">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="anonymous"></script>
+
+  <style>
+    /* ================================================================
+       DESIGN TOKENS — edite aqui para mudar o tema (§3.4)
+    ================================================================ */
+    :root {
+      --sea-blue: #aacbe0;
+      --chart-line: #7a3b8f;
+      --depth-label: #1f4e79;
+      --panel-bg: #ffffff;
+      --panel-stroke: #1f2d3d;
+      --panel-radius: 8px;
+      --shadow: 0 2px 10px rgba(0, 0, 0, .18);
+      --status-online: #1a9f4b;
+      --status-stale: #e0a106;
+      --status-offline: #c0392b;
+      --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --toolbar-h: 48px;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      font-family: var(--font-ui);
+    }
+
+    /* ---- MAP ---- */
+    #map {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+    }
+
+    /* ---- TOOLBAR ---- */
+    #toolbar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: var(--toolbar-h);
+      z-index: 1000;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 12px;
+      background: var(--panel-bg);
+      border-bottom: 1.5px solid var(--panel-stroke);
+      box-shadow: var(--shadow);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 14px;
+      color: var(--depth-label);
+      letter-spacing: .03em;
+      user-select: none;
+    }
+
+    .brand-icon {
+      width: 28px;
+      height: 28px;
+      background: var(--depth-label);
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-size: 15px;
+    }
+
+    .tsep {
+      width: 1px;
+      height: 24px;
+      background: #d0d8e0;
+      margin: 0 4px;
+      flex-shrink: 0;
+    }
+
+    .tnav {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .titem {
+      padding: 4px 10px;
+      font-size: 13px;
+      color: #4a5568;
+      border-radius: 4px;
+      opacity: .7;
+      user-select: none;
+      cursor: default;
+    }
+
+    .titem:hover {
+      background: #f0f4f8;
+      opacity: 1;
+    }
+
+    .tsearch {
+      display: flex;
+      align-items: center;
+      background: #f7fafc;
+      border: 1px solid #cbd5e0;
+      border-radius: 20px;
+      padding: 4px 12px;
+      gap: 6px;
+      font-size: 13px;
+      color: #a0aec0;
+      min-width: 160px;
+      cursor: text;
+    }
+
+    .tspace {
+      flex: 1;
+    }
+
+    #conn-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1.5px solid;
+      transition: all .3s;
+      white-space: nowrap;
+    }
+
+    #conn-chip.live {
+      color: var(--status-online);
+      border-color: var(--status-online);
+      background: rgba(26, 159, 75, .08);
+    }
+
+    #conn-chip.polling {
+      color: var(--status-stale);
+      border-color: var(--status-stale);
+      background: rgba(224, 161, 6, .08);
+    }
+
+    #conn-chip.demo {
+      color: var(--status-offline);
+      border-color: var(--status-offline);
+      background: rgba(192, 57, 43, .08);
+    }
+
+    .chip-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+
+    .chip-dot.blink {
+      animation: cdot 2s ease-in-out infinite;
+    }
+
+    @keyframes cdot {
+
+      0%,
+      100% {
+        opacity: 1;
+        transform: scale(1)
+      }
+
+      50% {
+        opacity: .4;
+        transform: scale(.8)
+      }
+    }
+
+    /* ---- DEMO BANNER ---- */
+    #demo-banner {
+      position: absolute;
+      top: var(--toolbar-h);
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 999;
+      background: rgba(192, 57, 43, .93);
+      color: #fff;
+      padding: 6px 20px;
+      font-size: 12px;
+      font-weight: 600;
+      border-radius: 0 0 8px 8px;
+      letter-spacing: .06em;
+      display: none;
+      white-space: nowrap;
+    }
+
+    #demo-banner.on {
+      display: block;
+    }
+
+    /* ---- COORDINATE READOUT (bottom-right) ---- */
+    #coords {
+      position: absolute;
+      bottom: 24px;
+      right: 10px;
+      z-index: 999;
+      background: var(--panel-bg);
+      border: 1.5px solid var(--panel-stroke);
+      border-radius: var(--panel-radius);
+      padding: 6px 12px;
+      font-size: 11px;
+      font-family: "SF Mono", "Fira Code", "Cascadia Code", monospace;
+      color: var(--depth-label);
+      box-shadow: var(--shadow);
+      white-space: nowrap;
+      user-select: none;
+    }
+
+    /* ---- SENSOR MARKERS ---- */
+    .sm {
+      position: relative;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--panel-bg);
+      border: 3px solid;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 13px;
+      box-shadow: 0 1px 5px rgba(0, 0, 0, .3);
+      transition: border-color .3s, opacity .3s;
+    }
+
+    .sm.online {
+      border-color: var(--status-online);
+    }
+
+    .sm.stale {
+      border-color: var(--status-stale);
+      opacity: .85;
+    }
+
+    .sm.offline {
+      border-color: var(--status-offline);
+      opacity: .6;
+    }
+
+    /* Pulse animation for online markers — respects prefers-reduced-motion */
+    .sm.online::before {
+      content: '';
+      position: absolute;
+      inset: -6px;
+      border-radius: 50%;
+      border: 2px solid var(--status-online);
+      opacity: 0;
+      animation: mpulse 2.5s ease-out infinite;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .sm.online::before {
+        animation: none;
+      }
+    }
+
+    @keyframes mpulse {
+      0% {
+        opacity: .7;
+        transform: scale(.7)
+      }
+
+      100% {
+        opacity: 0;
+        transform: scale(1.8)
+      }
+    }
+
+    /* ---- LEAFLET TOOLTIP ---- */
+    .leaflet-tooltip.tt {
+      background: var(--panel-bg);
+      border: 1.5px solid var(--panel-stroke);
+      border-radius: var(--panel-radius);
+      box-shadow: var(--shadow);
+      padding: 12px 14px;
+      min-width: 200px;
+      pointer-events: none;
+    }
+
+    .leaflet-tooltip.tt::before {
+      display: none;
+    }
+
+    .th {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+
+    .tn {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--depth-label);
+    }
+
+    .tsw {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .sdot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .sdot.online {
+      background: var(--status-online);
+    }
+
+    .sdot.stale {
+      background: var(--status-stale);
+    }
+
+    .sdot.offline {
+      background: var(--status-offline);
+    }
+
+    .ttrow {
+      display: flex;
+      justify-content: space-between;
+      padding: 3px 0;
+      font-size: 12px;
+    }
+
+    .ttlbl {
+      color: #718096;
+    }
+
+    .ttval {
+      font-weight: 600;
+      color: #1a202c;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .ttupd {
+      margin-top: 8px;
+      padding-top: 6px;
+      border-top: 1px solid #e2e8f0;
+      font-size: 10px;
+      color: #a0aec0;
+      text-align: right;
+    }
+
+    /* ---- DETAIL PANEL ---- */
+    #panel {
+      position: absolute;
+      top: calc(var(--toolbar-h) + 10px);
+      right: 10px;
+      z-index: 999;
+      background: var(--panel-bg);
+      border: 1.5px solid var(--panel-stroke);
+      border-radius: var(--panel-radius);
+      box-shadow: var(--shadow);
+      width: 272px;
+      display: none;
+      overflow: hidden;
+      animation: panelin .2s ease;
+    }
+
+    #panel.open {
+      display: block;
+    }
+
+    @keyframes panelin {
+      from {
+        opacity: 0;
+        transform: translateX(20px)
+      }
+
+      to {
+        opacity: 1;
+        transform: translateX(0)
+      }
+    }
+
+    .ph {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px 12px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+
+    .ph-name {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--depth-label);
+    }
+
+    .ph-type {
+      font-size: 11px;
+      color: #718096;
+      margin-top: 2px;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+    }
+
+    .ph-x {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      border: none;
+      background: #f7fafc;
+      cursor: pointer;
+      font-size: 14px;
+      color: #4a5568;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .ph-x:hover {
+      background: #edf2f7;
+    }
+
+    .psb {
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #f7fafc;
+      border-bottom: 1px solid #e2e8f0;
+    }
+
+    .psd {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .psd.online {
+      background: var(--status-online);
+    }
+
+    .psd.stale {
+      background: var(--status-stale);
+    }
+
+    .psd.offline {
+      background: var(--status-offline);
+    }
+
+    .pst {
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .pst.online {
+      color: var(--status-online);
+    }
+
+    .pst.stale {
+      color: var(--status-stale);
+    }
+
+    .pst.offline {
+      color: var(--status-offline);
+    }
+
+    .psc {
+      font-size: 11px;
+      color: #a0aec0;
+      font-family: monospace;
+      margin-left: auto;
+    }
+
+    .prw {
+      padding: 14px 16px;
+    }
+
+    .prg {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .pri {
+      background: #f7fafc;
+      border-radius: 6px;
+      padding: 10px 12px;
+    }
+
+    .prl {
+      font-size: 11px;
+      color: #718096;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      margin-bottom: 4px;
+    }
+
+    .prv {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--depth-label);
+      line-height: 1;
+    }
+
+    .pru {
+      font-size: 11px;
+      font-weight: 400;
+      color: #a0aec0;
+      margin-left: 2px;
+    }
+
+    .prt {
+      font-size: 12px;
+      margin-top: 4px;
+      color: #4a5568;
+    }
+
+    .pupd {
+      padding: 8px 16px 12px;
+      font-size: 11px;
+      color: #a0aec0;
+      text-align: right;
+    }
+
+    .pax {
+      padding: 12px 16px;
+      border-top: 1px solid #e2e8f0;
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn {
+      flex: 1;
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: none;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      font-family: var(--font-ui);
+      transition: all .15s;
+    }
+
+    .btnp {
+      background: var(--depth-label);
+      color: #fff;
+    }
+
+    .btnp:hover {
+      background: #2d6aad;
+    }
+
+    .btns {
+      background: #edf2f7;
+      color: #4a5568;
+    }
+
+    .btns:hover {
+      background: #e2e8f0;
+    }
+
+    /* ---- LEAFLET CONTROL OVERRIDES ---- */
+    .leaflet-control-zoom {
+      border: 1.5px solid var(--panel-stroke) !important;
+      border-radius: var(--panel-radius) !important;
+      box-shadow: var(--shadow) !important;
+    }
+
+    .leaflet-control-zoom a {
+      color: var(--depth-label) !important;
+      font-weight: 700 !important;
+    }
+
+    .leaflet-control-scale-line {
+      border: 1.5px solid var(--panel-stroke);
+      border-top: none;
+      background: rgba(255, 255, 255, .85);
+      font-size: 10px;
+      font-family: monospace;
+      color: var(--depth-label);
+    }
+
+    .leaflet-control-attribution {
+      background: rgba(255, 255, 255, .85) !important;
+      font-size: 10px !important;
+    }
+
+    /* ---- RESPONSIVE — mobile panel becomes bottom sheet ---- */
+    @media (max-width: 600px) {
+      #panel {
+        top: auto;
+        bottom: 0;
+        right: 0;
+        left: 0;
+        width: 100%;
+        border-radius: var(--panel-radius) var(--panel-radius) 0 0;
+        animation: panelup .2s ease;
+      }
+
+      @keyframes panelup {
+        from {
+          transform: translateY(100%);
+          opacity: 0
+        }
+
+        to {
+          transform: translateY(0);
+          opacity: 1
+        }
+      }
+
+      .tsearch,
+      .tnav,
+      .tsep:not(:first-of-type) {
+        display: none;
+      }
+    }
+
+    /* ---- FAB — Add node ---- */
+    #fab-add {
+      position: absolute;
+      bottom: 40px;
+      right: 16px;
+      z-index: 1000;
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      border: none;
+      background: var(--depth-label);
+      color: #fff;
+      font-size: 26px;
+      line-height: 1;
+      cursor: pointer;
+      box-shadow: var(--shadow);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #fab-add:hover { background: #2a6aac; }
+
+    /* ---- Registration wizard ---- */
+    #wizard-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 1100;
+      background: rgba(0, 0, 0, .40);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #wizard-overlay[hidden] { display: none; }
+
+    #wizard {
+      background: var(--panel-bg);
+      border-radius: var(--panel-radius);
+      box-shadow: var(--shadow);
+      width: 320px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      font-family: var(--font-ui);
+    }
+
+    .wiz-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+      font-size: 14px;
+      color: var(--depth-label);
+    }
+    #wiz-close {
+      background: none;
+      border: none;
+      cursor: pointer;
+      font-size: 16px;
+      color: #666;
+      padding: 2px 6px;
+    }
+    #wiz-close:hover { color: #000; }
+
+    .wiz-hint {
+      font-size: 12px;
+      color: var(--chart-line);
+      background: #f5f0fa;
+      padding: 8px 10px;
+      border-radius: 6px;
+      text-align: center;
+    }
+
+    .wiz-label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #555;
+    }
+    .wiz-label input,
+    .wiz-label select {
+      padding: 7px 10px;
+      border: 1.5px solid #ccc;
+      border-radius: 6px;
+      font-size: 13px;
+      font-family: var(--font-ui);
+    }
+    .wiz-label input:focus,
+    .wiz-label select:focus {
+      outline: none;
+      border-color: var(--depth-label);
+    }
+
+    .wiz-coords-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    #wiz-status {
+      font-size: 12px;
+      min-height: 18px;
+      text-align: center;
+      color: var(--status-online);
+    }
+    #wiz-status.err { color: var(--status-offline); }
+
+    .wiz-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+  </style>
+</head>
+
+<body>
+
+  <!-- ================================================================
+     TOOLBAR (§3.3)
+================================================================ -->
+  <header id="toolbar" role="banner">
+    <div class="brand" aria-label="Delta Sensors">
+      <div class="brand-icon" aria-hidden="true">🌊</div>
+      <span>Delta Sensors</span>
+    </div>
+    <div class="tsep" aria-hidden="true"></div>
+    <nav class="tnav" aria-label="Navegação cosmética">
+      <span class="titem">Visualizar</span>
+      <span class="titem">Ferramentas</span>
+      <span class="titem">Ajuda</span>
+    </nav>
+    <div class="tsep" aria-hidden="true"></div>
+    <div class="tsearch" role="search" aria-label="Pesquisar local">
+      <span aria-hidden="true">🔍</span><span>Pesquisar local…</span>
+    </div>
+    <div class="tspace"></div>
+    <div id="conn-chip" class="demo" role="status" aria-live="polite" aria-label="Estado da conexão">
+      <div class="chip-dot blink" aria-hidden="true"></div>
+      <span id="conn-label">Demonstração</span>
+    </div>
+  </header>
+
+  <!-- DEMO BANNER (§7 step 4) -->
+  <div id="demo-banner" role="alert" aria-live="assertive">
+    ⚓ MODO DEMONSTRAÇÃO — sem backend real
+  </div>
+
+  <!-- MAP (§3.1) -->
+  <div id="map" role="main" aria-label="Mapa náutico do Delta do Parnaíba com sensores"></div>
+
+  <!-- COORDINATE READOUT (§3.3) -->
+  <div id="coords" aria-live="off" aria-label="Coordenadas do cursor">Zoom:12&nbsp;—</div>
+
+  <!-- ================================================================
+     DETAIL PANEL (§5.2)
+================================================================ -->
+  <aside id="panel" role="complementary" aria-label="Detalhes do sensor">
+    <div class="ph">
+      <div>
+        <div class="ph-name" id="p-name"></div>
+        <div class="ph-type" id="p-type"></div>
+      </div>
+      <button class="ph-x" id="p-close-x" aria-label="Fechar painel">✕</button>
+    </div>
+    <div class="psb">
+      <div class="psd" id="p-sdot"></div>
+      <span class="pst" id="p-stxt"></span>
+      <span class="psc" id="p-coord"></span>
+    </div>
+    <div class="prw">
+      <div class="prg">
+        <div class="pri">
+          <div class="prl">Nível</div>
+          <div class="prv"><span id="p-wl">—</span><span class="pru">m</span></div>
+          <div class="prt" id="p-trend"></div>
+        </div>
+        <div class="pri">
+          <div class="prl">Temperatura</div>
+          <div class="prv"><span id="p-tc">—</span><span class="pru">°C</span></div>
+        </div>
+        <div class="pri">
+          <div class="prl">Umidade</div>
+          <div class="prv"><span id="p-hum">—</span><span class="pru">%</span></div>
+        </div>
+        <div class="pri">
+          <div class="prl">Pressão</div>
+          <div class="prv"><span id="p-hpa">—</span><span class="pru">hPa</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="pupd" id="p-upd"></div>
+    <div class="pax">
+      <button class="btn btnp" id="p-center">🎯 Centralizar</button>
+      <button class="btn btns" id="p-close-btn">Fechar</button>
+    </div>
+  </aside>
+
+  <!-- FAB — Add node -->
+  <button id="fab-add" aria-label="Adicionar novo nó sensor" title="Adicionar nó">+</button>
+
+  <!-- ================================================================
+     REGISTRATION WIZARD
+================================================================ -->
+  <div id="wizard-overlay" role="dialog" aria-modal="true" aria-labelledby="wizard-title" hidden>
+    <div id="wizard">
+      <div class="wiz-header">
+        <span id="wizard-title">📡 Novo Nó Sensor</span>
+        <button id="wiz-close" aria-label="Fechar">✕</button>
+      </div>
+      <div id="wiz-pick-hint" class="wiz-hint">Clique no mapa para definir a localização</div>
+      <form id="wiz-form" novalidate>
+        <label class="wiz-label">
+          Nome
+          <input id="wiz-name" type="text" maxlength="80" placeholder="Ex: Boia Rio Canindé" autocomplete="off" required>
+        </label>
+        <label class="wiz-label">
+          Tipo
+          <select id="wiz-type">
+            <option value="river">💧 Fluvial</option>
+            <option value="sea">⚓ Marítimo</option>
+            <option value="tide">🌊 Maré</option>
+          </select>
+        </label>
+        <div class="wiz-coords-row">
+          <label class="wiz-label">
+            Latitude
+            <input id="wiz-lat" type="number" step="0.00001" min="-90" max="90" placeholder="-2.75" required>
+          </label>
+          <label class="wiz-label">
+            Longitude
+            <input id="wiz-lng" type="number" step="0.00001" min="-180" max="180" placeholder="-41.86" required>
+          </label>
+        </div>
+        <div id="wiz-status" role="status" aria-live="polite"></div>
+        <div class="wiz-actions">
+          <button type="button" id="wiz-cancel" class="btn btns">Cancelar</button>
+          <button type="submit" id="wiz-submit" class="btn btnp">Registrar Nó</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================================================================
+     APPLICATION SCRIPT
+     
+     Security posture (§12 checklist):
+     ✅ textContent only — never innerHTML with network data           [A03]
+     ✅ sanitizeReading() validates & range-clamps all telemetry       [A03]
+     ✅ safe() strips HTML-injectable chars from all string inputs     [A03]
+     ✅ WebSocket onmessage always wrapped in try/catch                [A03]
+     ✅ Unknown WS message types → silently ignored, never eval'd
+     ✅ No eval(), no new Function(), no dynamic URL navigation
+     ✅ wss:// enforced when location.protocol is https://
+     ✅ No secrets / API keys in source (tile providers need none)
+     ✅ NaN / null handled gracefully in all formatters
+     ✅ AbortSignal.timeout() on fetch calls
+================================================================ -->
+  <script>
+    (function () {
+      'use strict';
+
+      /* ================================================================
+         CONFIG — API_BASE is the SINGLE touch point to point at a backend
+      ================================================================ */
+      const API_BASE = '';            // '' = same origin (nginx proxies /api/ and /ws/)
+      const MAP_CENTER = [-2.74, -41.86];
+      const MAP_ZOOM = 12;
+      const TILE_OSM = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+      const TILE_SEA = 'https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png';
+      const PATH_HEALTH = '/api/health';
+      const PATH_SENSORS = '/api/sensors';
+      const PATH_WS = '/ws/sensors';
+
+      /* ================================================================
+         STATE (§8)
+      ================================================================ */
+      const state = {
+        sensors: new Map(),  // id → sensorObj
+        markers: new Map(),  // id → L.Marker
+        mode: 'demo',     // 'live' | 'polling' | 'demo'
+        selectedId: null,
+        map: null,
+      };
+
+      // Registration wizard state
+      var _wizPickMode = false;
+      var _wizPickMarker = null;
+
+      /* ================================================================
+         FORMATTERS — pt-BR (§ format.js equivalent)
+      ================================================================ */
+      function fmtN(v, decimals, fallback) {
+        if (fallback === undefined) fallback = '—';
+        if (v === null || v === undefined) return fallback;
+        var n = Number(v);
+        return Number.isFinite(n) ? n.toFixed(decimals) : fallback;
+      }
+
+      // Decimal degrees → deg°min.ddd' with hemisphere label
+      function ddm(deg, pos, neg) {
+        var sign = deg < 0 ? neg : pos;
+        var abs = Math.abs(deg);
+        var d = Math.floor(abs);
+        var m = ((abs - d) * 60).toFixed(3);
+        return sign + d + '\u00b0' + m + "'";
+      }
+
+      function fmtAge(ts) {
+        if (!ts) return '';
+        var s = Math.floor((Date.now() - ts) / 1000);
+        if (s < 10) return 'agora';
+        if (s < 60) return s + 's atrás';
+        if (s < 3600) return Math.floor(s / 60) + 'min atrás';
+        return Math.floor(s / 3600) + 'h atrás';
+      }
+
+      var STATUS_LBL = { online: 'Online', stale: 'Sem sinal recente', offline: 'Offline' };
+      var TYPE_LBL = { tide: 'Estação de Maré', sea: 'Sensor Marítimo', river: 'Sensor Fluvial' };
+      var TREND_LBL = { rising: '▲ subindo', falling: '▼ descendo', stable: '→ estável' };
+      var TYPE_GLYPH = { tide: '🌊', sea: '⚓', river: '💧' };
+
+      var statusLbl = function (s) { return STATUS_LBL[s] || (s || '—'); };
+      var typeLbl = function (t) { return TYPE_LBL[t] || (t || '—'); };
+      var trendTxt = function (tr) { return TREND_LBL[tr] || ''; };
+      var typeGlyph = function (t) { return TYPE_GLYPH[t] || '📡'; };
+
+      /* ================================================================
+         SECURITY: SANITISATION & VALIDATION (§12, A03)
+         Treat ALL network-sourced values as hostile input.
+      ================================================================ */
+      function toNum(v) { var n = Number(v); return Number.isFinite(n) ? n : NaN; }
+      function clamp(n, lo, hi) { return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : NaN; }
+
+      // Validate & range-clamp telemetry fields — strips impossible values
+      function sanitizeReading(r) {
+        if (!r || typeof r !== 'object') return null;
+        return {
+          water_level_m: clamp(toNum(r.water_level_m), -20, 20),
+          temperature_c: clamp(toNum(r.temperature_c), -5, 50),
+          humidity_pct: clamp(toNum(r.humidity_pct), 0, 100),
+          air_pressure_hpa: clamp(toNum(r.air_pressure_hpa), 900, 1100),
+          trend: ['rising', 'falling', 'stable'].indexOf(r.trend) >= 0 ? r.trend : null,
+        };
+      }
+
+      // Strip HTML-injectable characters from strings (belt-and-suspenders)
+      function safe(s, max) {
+        if (max === undefined) max = 80;
+        if (typeof s !== 'string') return '';
+        return s.slice(0, max).replace(/[<>"'`]/g, '');
+      }
+
+      /* ================================================================
+         MAP INIT (§3)
+      ================================================================ */
+      function initMap() {
+        var map = L.map('map', { center: MAP_CENTER, zoom: MAP_ZOOM, zoomControl: false });
+
+        // Layer 1 — OpenStreetMap base (§3.1)
+        L.tileLayer(TILE_OSM, {
+          maxZoom: 19,
+          attribution: '\u00a9 <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap contributors</a>',
+        }).addTo(map);
+
+        // Layer 2 — OpenSeaMap seamark overlay — depth contours, buoys, naut. marks (§3.1)
+        L.tileLayer(TILE_SEA, {
+          maxZoom: 19,
+          opacity: 1,
+          attribution: '\u00a9 <a href="https://www.openseamap.org" rel="noopener">OpenSeaMap Contributors</a>',
+        }).addTo(map);
+
+        // Zoom control — top-left (§3.3)
+        L.control.zoom({ position: 'topleft' }).addTo(map);
+
+        // Scale bar — bottom-left, metric (§3.3)
+        L.control.scale({ position: 'bottomleft', metric: true, imperial: false }).addTo(map);
+
+        // Live coordinate + zoom readout — bottom-right (§3.3)
+        var coordEl = document.getElementById('coords');
+        function updateCoords(lat, lng) {
+          // textContent only — NEVER innerHTML                            [A03 ✅]
+          coordEl.textContent = 'Zoom:' + map.getZoom() + '  ' + ddm(lat, 'N', 'S') + '  ' + ddm(lng, 'E', 'W');
+        }
+        map.on('mousemove', function (e) { updateCoords(e.latlng.lat, e.latlng.lng); });
+        map.on('moveend zoomend', function () { var c = map.getCenter(); updateCoords(c.lat, c.lng); });
+        updateCoords(MAP_CENTER[0], MAP_CENTER[1]);
+
+        // Click on map — pick coordinates when wizard is open, otherwise close panel
+        map.on('click', function (e) {
+          if (_wizPickMode) {
+            var lat = e.latlng.lat.toFixed(5);
+            var lng = e.latlng.lng.toFixed(5);
+            document.getElementById('wiz-lat').value = lat;
+            document.getElementById('wiz-lng').value = lng;
+            if (_wizPickMarker) map.removeLayer(_wizPickMarker);
+            _wizPickMarker = L.marker([parseFloat(lat), parseFloat(lng)], {
+              icon: L.divIcon({
+                html: '<div style="background:#1f4e79;width:14px;height:14px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5)"></div>',
+                className: '', iconSize: [14, 14], iconAnchor: [7, 7],
+              }),
+            }).addTo(map);
+            var hint = document.getElementById('wiz-pick-hint');
+            if (hint) hint.textContent = '📍 Localização definida — complete o formulário';
+            return;
+          }
+          var t = e.originalEvent.target;
+          if (!t.closest || (!t.closest('.sm') && !t.closest('#panel'))) closePanel();
+        });
+
+        state.map = map;
+      }
+
+      /* ================================================================
+         MARKER ICON (§4.1)
+      ================================================================ */
+      function makeIcon(s) {
+        // safe() ensures no HTML injection in aria-label even though this is a template literal
+        var html = '<div class="sm ' + (s.status || 'offline') + '"'
+          + ' tabindex="0" role="button" aria-label="' + safe(s.name) + '">'
+          + typeGlyph(s.type)
+          + '</div>';
+        return L.divIcon({ html: html, className: '', iconSize: [26, 26], iconAnchor: [13, 13], tooltipAnchor: [16, 0] });
+      }
+
+      /* ================================================================
+         TOOLTIP — pure DOM, ZERO innerHTML with sensor data (§5.1, §12 A03)
+         Every visible string goes through .textContent, never .innerHTML
+      ================================================================ */
+      function makeTooltipDOM(s) {
+        var r = s.last_reading;
+        var root = document.createElement('div');
+
+        // Header
+        var head = document.createElement('div');
+        head.className = 'th';
+
+        var nm = document.createElement('div');
+        nm.className = 'tn';
+        nm.textContent = safe(s.name);                    // textContent ✅
+
+        var sw = document.createElement('div');
+        sw.className = 'tsw';
+        var sd = document.createElement('span');
+        sd.className = 'sdot ' + (s.status || 'offline');
+        var sl = document.createElement('span');
+        sl.textContent = statusLbl(s.status);             // textContent ✅
+        sw.appendChild(sd);
+        sw.appendChild(sl);
+
+        head.appendChild(nm);
+        head.appendChild(sw);
+        root.appendChild(head);
+
+        // Data row helper
+        function addRow(lbl, val, trend) {
+          var row = document.createElement('div');
+          row.className = 'ttrow';
+          var l = document.createElement('span');
+          l.className = 'ttlbl';
+          l.textContent = lbl;                            // textContent ✅
+          var v = document.createElement('span');
+          v.className = 'ttval';
+          var vt = document.createElement('span');
+          vt.textContent = val;                           // textContent ✅
+          v.appendChild(vt);
+          if (trend) {
+            var ta = document.createElement('span');
+            ta.textContent = trend;                       // textContent ✅
+            v.appendChild(ta);
+          }
+          row.appendChild(l);
+          row.appendChild(v);
+          root.appendChild(row);
+        }
+
+        if (r) {
+          var wl = fmtN(r.water_level_m, 2);
+          addRow('Nível:', wl !== '—' ? wl + ' m' : '—',
+            trendTxt(r.trend));
+          addRow('Temp.:',
+            fmtN(r.temperature_c, 1) !== '—' ? fmtN(r.temperature_c, 1) + ' \u00b0C' : '—');
+          addRow('Umidade:',
+            fmtN(r.humidity_pct, 0) !== '—' ? fmtN(r.humidity_pct, 0) + ' %' : '—');
+          addRow('Pressão:',
+            fmtN(r.air_pressure_hpa, 1) !== '—' ? fmtN(r.air_pressure_hpa, 1) + ' hPa' : '—');
+        } else {
+          addRow('Sem leituras disponíveis', '');
+        }
+
+        // Last updated footer
+        var upd = document.createElement('div');
+        upd.className = 'ttupd';
+        upd.textContent = s.last_updated ? 'Atualizado ' + fmtAge(s.last_updated) : '';
+        root.appendChild(upd);
+
+        return root;
+      }
+
+      /* ================================================================
+         SENSOR UPSERT & MARKER MANAGEMENT (§4.2, §8)
+      ================================================================ */
+      function upsertSensor(data) {
+        var id = safe(data.id, 60);
+        if (!id) return;
+
+        var s = state.sensors.get(id);
+        var isNew = !s;
+
+        if (isNew) {
+          s = {
+            id: id,
+            name: safe(data.name || id),
+            type: (['tide', 'sea', 'river'].indexOf(data.type) >= 0) ? data.type : 'river',
+            lat: clamp(toNum(data.lat), -90, 90),
+            lng: clamp(toNum(data.lng), -180, 180),
+            status: 'online',
+            last_reading: null,
+            last_updated: null,
+          };
+        }
+
+        if (data.status && ['online', 'stale', 'offline'].indexOf(data.status) >= 0) {
+          s.status = data.status;
+        }
+
+        if (data.last_reading) {
+          s.last_reading = sanitizeReading(data.last_reading);
+          s.last_updated = Date.now();
+          if (!data.status) s.status = 'online';
+        }
+
+        state.sensors.set(id, s);
+        renderMarker(s, isNew);
+      }
+
+      function setStatus(rawId, rawStatus) {
+        var id = safe(rawId, 60);
+        var s = state.sensors.get(id);
+        if (!s) return;
+        if (['online', 'stale', 'offline'].indexOf(rawStatus) < 0) return;
+        s.status = rawStatus;
+        renderMarker(s, false);
+        if (state.selectedId === id) renderPanel(s);
+      }
+
+      function renderMarker(s, isNew) {
+        var icon = makeIcon(s);
+
+        if (isNew) {
+          var m = L.marker([s.lat, s.lng], {
+            icon: icon,
+            alt: safe(s.name),
+            keyboard: true,
+            title: safe(s.name),
+          });
+
+          var tt = L.tooltip({
+            permanent: false,
+            direction: 'right',
+            className: 'tt',
+            interactive: false,
+          });
+          tt.setContent(makeTooltipDOM(s));
+          m.bindTooltip(tt);
+
+          // Update tooltip content on each hover/focus
+          m.on('mouseover', function () { tt.setContent(makeTooltipDOM(s)); });
+          m.on('focus', function () { tt.setContent(makeTooltipDOM(s)); m.openTooltip(); });
+          m.on('blur', function () { m.closeTooltip(); });
+
+          // Click / Enter / Space → detail panel (§5.2)
+          m.on('click', function () { state.selectedId = s.id; renderPanel(state.sensors.get(s.id)); });
+          m.on('keypress', function (e) {
+            var k = e.originalEvent.key;
+            if (k === 'Enter' || k === ' ') { state.selectedId = s.id; renderPanel(state.sensors.get(s.id)); }
+          });
+
+          m.addTo(state.map);
+          state.markers.set(s.id, m);
+        } else {
+          var existing = state.markers.get(s.id);
+          if (!existing) return;
+          existing.setIcon(icon);
+          var existingTT = existing.getTooltip();
+          if (existingTT) existingTT.setContent(makeTooltipDOM(s));
+        }
+      }
+
+      /* ================================================================
+         DETAIL PANEL RENDERER (§5.2) — DOM only, no innerHTML with data
+      ================================================================ */
+      function setText(elId, val) {
+        var el = document.getElementById(elId);
+        if (el) el.textContent = val;                     // textContent ✅
+      }
+
+      function renderPanel(s) {
+        if (!s) return;
+        var r = s.last_reading;
+
+        setText('p-name', safe(s.name));
+        setText('p-type', typeLbl(s.type));
+        setText('p-coord', ddm(s.lat, 'N', 'S') + '  ' + ddm(s.lng, 'E', 'W'));
+
+        var sdot = document.getElementById('p-sdot');
+        var stxt = document.getElementById('p-stxt');
+        if (sdot) sdot.className = 'psd ' + s.status;
+        if (stxt) { stxt.className = 'pst ' + s.status; stxt.textContent = statusLbl(s.status); }
+
+        setText('p-wl', r ? fmtN(r.water_level_m, 2) : '—');
+        setText('p-tc', r ? fmtN(r.temperature_c, 1) : '—');
+        setText('p-hum', r ? fmtN(r.humidity_pct, 0) : '—');
+        setText('p-hpa', r ? fmtN(r.air_pressure_hpa, 1) : '—');
+        setText('p-trend', r ? trendTxt(r.trend) : '');
+        setText('p-upd', s.last_updated ? 'Atualizado ' + fmtAge(s.last_updated) : '');
+
+        document.getElementById('panel').classList.add('open');
+      }
+
+      function closePanel() {
+        state.selectedId = null;
+        document.getElementById('panel').classList.remove('open');
+      }
+
+      /* ================================================================
+         MOCK DATA & LIVE SIMULATOR (§10, §12 AC8)
+         Ensures the demo never shows a blank/broken screen.
+      ================================================================ */
+      var MOCK_SEED = [
+        { id: 'sensor-canarias-01', name: 'Boia Ilha das Canárias', type: 'river', lat: -2.766, lng: -41.855, last_reading: { water_level_m: 1.45, temperature_c: 29.2, humidity_pct: 78, air_pressure_hpa: 1011.5, trend: 'rising' } },
+        { id: 'sensor-foz-02', name: 'Boia Foz do Parnaíba', type: 'sea', lat: -2.735, lng: -41.820, last_reading: { water_level_m: 0.83, temperature_c: 28.6, humidity_pct: 82, air_pressure_hpa: 1012.1, trend: 'rising' } },
+        { id: 'sensor-tutoia-03', name: 'Estação Tutóia', type: 'tide', lat: -2.760, lng: -42.270, last_reading: { water_level_m: 1.21, temperature_c: 27.8, humidity_pct: 76, air_pressure_hpa: 1010.8, trend: 'stable' } },
+        { id: 'sensor-pedradosal-04', name: 'Boia Pedra do Sal', type: 'sea', lat: -2.808, lng: -41.715, last_reading: { water_level_m: 0.62, temperature_c: 28.1, humidity_pct: 80, air_pressure_hpa: 1013.0, trend: 'falling' } },
+        { id: 'sensor-staisabel-05', name: 'Estação Ilha Grande', type: 'river', lat: -2.840, lng: -41.780, last_reading: { water_level_m: 2.10, temperature_c: 30.0, humidity_pct: 74, air_pressure_hpa: 1009.5, trend: 'rising' } },
+        { id: 'sensor-lencois-06', name: 'Boia Lençóis', type: 'tide', lat: -2.790, lng: -41.760, last_reading: { water_level_m: 0.95, temperature_c: 28.9, humidity_pct: 79, air_pressure_hpa: 1011.9, trend: 'stable' } },
+      ];
+
+      var _mockTick = null;
+
+      function loadMock() {
+        MOCK_SEED.forEach(function (s) {
+          upsertSensor(Object.assign({}, s, { status: 'online', last_updated: Date.now() }));
+        });
+      }
+
+      function startMock() {
+        if (_mockTick) return;
+        _mockTick = setInterval(function () {
+          state.sensors.forEach(function (s) {
+            if (!s.last_reading) return;
+            var r = Object.assign({}, s.last_reading);
+
+            // Nudge readings by small random deltas (§10 simulator spec)
+            r.water_level_m = clamp(r.water_level_m + (Math.random() - .5) * .10, -5, 5);
+            r.temperature_c = clamp(r.temperature_c + (Math.random() - .5) * .40, 20, 40);
+            r.humidity_pct = clamp(r.humidity_pct + (Math.random() - .5) * 2, 50, 100);
+            r.air_pressure_hpa = clamp(r.air_pressure_hpa + (Math.random() - .5) * .6, 990, 1040);
+
+            // Occasionally flip trend (~8 %)
+            if (Math.random() < .08) {
+              r.trend = ['rising', 'falling', 'stable'][Math.floor(Math.random() * 3)];
+            }
+
+            // Rarely flip status (exercises status UX)
+            var ns = s.status;
+            if (s.status === 'online' && Math.random() < .03) ns = 'stale';
+            else if (s.status === 'stale' && Math.random() < .60) ns = 'online';
+            else if (s.status === 'stale' && Math.random() < .05) ns = 'offline';
+            else if (s.status === 'offline' && Math.random() < .30) ns = 'online';
+
+            upsertSensor({ id: s.id, status: ns, last_reading: r });
+
+            // Refresh open panel without re-opening it
+            if (state.selectedId === s.id) renderPanel(state.sensors.get(s.id));
+          });
+        }, 3000);
+      }
+
+      /* ================================================================
+         CONNECTION MODE CHIP (§7)
+      ================================================================ */
+      function setMode(mode) {
+        state.mode = mode;
+        var chip = document.getElementById('conn-chip');
+        var label = document.getElementById('conn-label');
+        chip.className = mode;                           // 'live' | 'polling' | 'demo'
+        label.textContent = {                             // textContent ✅
+          live: 'Ao vivo',
+          polling: 'Polling',
+          demo: 'Demonstração',
+        }[mode] || mode;
+        document.getElementById('demo-banner').classList.toggle('on', mode === 'demo');
+      }
+
+      /* ================================================================
+         API WRAPPERS (§6)
+      ================================================================ */
+      async function fetchHealth() {
+        try {
+          var r = await fetch(API_BASE + PATH_HEALTH, { signal: AbortSignal.timeout(3000) });
+          return r.ok;
+        } catch (e) { return false; }
+      }
+
+      async function fetchSensors() {
+        try {
+          var r = await fetch(API_BASE + PATH_SENSORS, { signal: AbortSignal.timeout(5000) });
+          if (!r.ok) return null;
+          var d = await r.json();
+          return Array.isArray(d) ? d : (d && d.sensors ? d.sensors : null);
+        } catch (e) { return null; }
+      }
+
+      /* ================================================================
+         REALTIME — WebSocket + exponential back-off + polling fallback (§7)
+      ================================================================ */
+      var _ws = null, _poll = null, _reconnTimer = null, _reconnDelay = 1000;
+
+      function startPolling() {
+        if (_poll) return;
+        setMode('polling');
+        _poll = setInterval(async function () {
+          var list = await fetchSensors();
+          if (list) list.forEach(upsertSensor);
+        }, 5000);
+      }
+
+      function stopPolling() {
+        if (_poll) { clearInterval(_poll); _poll = null; }
+      }
+
+      function connectWS() {
+        if (_ws && _ws.readyState === WebSocket.OPEN) return;
+        if (!API_BASE && !location.host) { startPolling(); return; } // file:// / demo
+
+        // Enforce wss:// when page is served over https://
+        var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        var wsBase = (API_BASE || proto + '//' + location.host).replace(/^https?:/, proto);
+
+        try {
+          _ws = new WebSocket(wsBase + PATH_WS);
+        } catch (e) { scheduleReconnect(); return; }
+
+        _ws.onopen = function () {
+          _reconnDelay = 1000;
+          stopPolling();
+          setMode('live');
+        };
+
+        // ALL WS parsing in try/catch — malformed JSON dropped silently (§12 ✅)
+        _ws.onmessage = function (evt) {
+          try {
+            var msg = JSON.parse(evt.data);
+            if (!msg || typeof msg !== 'object') return;
+
+            if (msg.type === 'reading' && msg.sensor_id) {
+              upsertSensor({ id: msg.sensor_id, status: msg.status, last_reading: msg.last_reading });
+            } else if (msg.type === 'status' && msg.sensor_id) {
+              setStatus(msg.sensor_id, msg.status);
+            } else if (msg.type === 'registered' && msg.sensor) {
+              upsertSensor(msg.sensor);  // new pin appears on all connected clients
+            }
+            // Unknown types → silently ignored, never eval'd                [✅]
+          } catch (e) { /* malformed JSON — drop frame */ }
+        };
+
+        _ws.onerror = function () { startPolling(); };
+        _ws.onclose = function () { startPolling(); scheduleReconnect(); };
+      }
+
+      function scheduleReconnect() {
+        if (_reconnTimer) return;
+        _reconnTimer = setTimeout(function () {
+          _reconnTimer = null;
+          connectWS();
+          _reconnDelay = Math.min(_reconnDelay * 2, 30000); // exponential backoff, cap 30 s
+        }, _reconnDelay);
+      }
+
+      /* ================================================================
+         UI WIRING
+      ================================================================ */
+      document.getElementById('p-close-x').addEventListener('click', closePanel);
+      document.getElementById('p-close-btn').addEventListener('click', closePanel);
+
+      document.getElementById('p-center').addEventListener('click', function () {
+        var s = state.selectedId && state.sensors.get(state.selectedId);
+        if (s && state.map) state.map.flyTo([s.lat, s.lng], 14, { animate: true, duration: 1.5 });
+      });
+
+      // Refresh "updated X ago" label while panel is open
+      setInterval(function () {
+        if (!state.selectedId) return;
+        var s = state.sensors.get(state.selectedId);
+        if (s) setText('p-upd', s.last_updated ? 'Atualizado ' + fmtAge(s.last_updated) : '');
+      }, 15000);
+
+      /* ================================================================
+         REGISTRATION WIZARD
+      ================================================================ */
+      function openWizard() {
+        document.getElementById('wizard-overlay').hidden = false;
+        document.getElementById('wiz-name').value = '';
+        document.getElementById('wiz-lat').value = '';
+        document.getElementById('wiz-lng').value = '';
+        var st = document.getElementById('wiz-status');
+        st.textContent = '';
+        st.className = '';
+        document.getElementById('wiz-pick-hint').textContent = 'Clique no mapa para definir a localização';
+        document.getElementById('wiz-submit').disabled = false;
+        _wizPickMode = true;
+        if (state.map) state.map.getContainer().style.cursor = 'crosshair';
+      }
+
+      function closeWizard() {
+        document.getElementById('wizard-overlay').hidden = true;
+        _wizPickMode = false;
+        if (state.map) state.map.getContainer().style.cursor = '';
+        if (_wizPickMarker && state.map) { state.map.removeLayer(_wizPickMarker); _wizPickMarker = null; }
+      }
+
+      document.getElementById('fab-add').addEventListener('click', openWizard);
+      document.getElementById('wiz-close').addEventListener('click', closeWizard);
+      document.getElementById('wiz-cancel').addEventListener('click', closeWizard);
+
+      document.getElementById('wiz-form').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var name = document.getElementById('wiz-name').value.trim();
+        var type = document.getElementById('wiz-type').value;
+        var lat = parseFloat(document.getElementById('wiz-lat').value);
+        var lng = parseFloat(document.getElementById('wiz-lng').value);
+        var st = document.getElementById('wiz-status');
+
+        if (!name || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+          st.textContent = 'Preencha todos os campos e clique no mapa para definir a localização';
+          st.className = 'err';
+          return;
+        }
+
+        var btn = document.getElementById('wiz-submit');
+        btn.disabled = true;
+        st.textContent = 'Registrando…';
+        st.className = '';
+
+        try {
+          var resp = await fetch(API_BASE + PATH_SENSORS, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: name, type: type, lat: lat, lng: lng }),
+            signal: AbortSignal.timeout(6000),
+          });
+          if (resp.ok) {
+            st.textContent = '✓ Nó registrado! Aparecendo no mapa…';
+            setTimeout(closeWizard, 1000);
+          } else {
+            var err = {};
+            try { err = await resp.json(); } catch (_) {}
+            st.textContent = err.detail || ('Erro ' + resp.status);
+            st.className = 'err';
+            btn.disabled = false;
+          }
+        } catch (ex) {
+          st.textContent = 'Falha na conexão com o backend';
+          st.className = 'err';
+          btn.disabled = false;
+        }
+      });
+
+      /* ================================================================
+         BOOT — graceful degradation ladder (§7)
+    
+         1. GET /api/health
+         2. healthy  → GET /api/sensors (initial render) → WebSocket (live)
+         3. WS drops → auto-reconnect exponential backoff + polling fallback
+         4. health ✗ → mock data + local simulator + "Modo demonstração" banner
+      ================================================================ */
+      async function boot() {
+        initMap();
+        setMode('demo');                          // safe default until proven otherwise
+
+        var healthy = await fetchHealth();
+        if (!healthy) { loadMock(); startMock(); return; }
+
+        var list = await fetchSensors();
+        if (!list) { loadMock(); startMock(); return; }
+
+        list.forEach(upsertSensor);
+        connectWS();
+      }
+
+      boot().catch(function () { setMode('demo'); loadMock(); startMock(); });
+
+    })();
+  </script>
+</body>
+
+</html>
